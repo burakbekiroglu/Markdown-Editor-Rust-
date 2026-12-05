@@ -8,6 +8,7 @@ import {
   renderPreview,
   resolveRelativeAssetPath,
   sanitizeHtml,
+  stripHtmlComments,
 } from './markdown';
 
 function parse(html: string): HTMLElement {
@@ -162,5 +163,87 @@ describe('source line mapping', () => {
     expect(container.querySelector('li')?.getAttribute('data-source-line')).toBe('9');
     // Kapanış etiketleri öznitelik taşımaz: fazladan bağlantı üretilmez.
     expect(container.querySelector('[data-source-line="10"]')).toBeNull();
+  });
+});
+
+describe('HTML comments', () => {
+  it('hides a comment that sits on its own lines', () => {
+    const html = renderPreview('<!-- Small behavior changes use TEMPLATE-mini.md -->\n\n# Başlık');
+    expect(html).not.toContain('&lt;!--');
+    expect(html).not.toContain('TEMPLATE-mini');
+    expect(html).toContain('Başlık');
+  });
+
+  it('removes an inline comment but keeps the surrounding text', () => {
+    expect(stripHtmlComments('önce <!-- gizli --> sonra')).toBe('önce  sonra');
+  });
+
+  it('removes a comment that spans several lines without shifting later lines', () => {
+    const source = 'a\n<!-- birinci\nikinci -->\nb';
+    // Her kaynak satırı bir çıktı satırı üretir: satır numaraları kaymaz.
+    expect(stripHtmlComments(source)).toBe('a\n\n\nb');
+  });
+
+  it('keeps data-source-line aligned after a multi-line comment', () => {
+    const container = parse(renderPreview('a\n<!-- c\nd\n-->\nf\n'));
+    const paragraphs = [...container.querySelectorAll('p')];
+    const target = paragraphs.find((element) => element.textContent === 'f');
+    expect(target?.getAttribute('data-source-line')).toBe('5');
+  });
+
+  it('keeps comments inside an indented code block', () => {
+    const source = '    <!-- örnek -->';
+    expect(stripHtmlComments(source)).toBe(source);
+    expect(renderPreview(source)).toContain('&lt;!--');
+  });
+
+  it('does not open a phantom fence from an indented code line', () => {
+    // `    - ```js` girintili koddur; çit açmamalı, sonraki yorum gizlenmeli.
+    const source = '    - ```js\n\n<!-- gizli -->';
+    expect(stripHtmlComments(source)).toBe('    - ```js\n\n');
+  });
+
+  it('keeps a comment in an indented code line that looks like a list item', () => {
+    const source = '    - <!-- örnek -->';
+    expect(stripHtmlComments(source)).toBe(source);
+    expect(renderPreview(source)).toContain('&lt;!--');
+  });
+
+  it('keeps a comment in a list-item indented code block', () => {
+    const source = '-     <!-- örnek -->';
+    expect(stripHtmlComments(source)).toBe(source);
+    expect(renderPreview(source)).toContain('&lt;!--');
+  });
+
+  it('keeps comments inside a fenced block in a blockquote', () => {
+    const source = '> ```html\n> <!-- örnek -->\n> ```';
+    expect(stripHtmlComments(source)).toBe(source);
+    expect(renderPreview(source)).toContain('&lt;!--');
+  });
+
+  it('keeps comments inside a fenced block in a list item', () => {
+    const source = '- örnek\n  ```html\n  <!-- örnek -->\n  ```';
+    expect(stripHtmlComments(source)).toBe(source);
+    expect(renderPreview(source)).toContain('&lt;!--');
+  });
+
+  it('keeps comments inside fenced code blocks', () => {
+    const source = '```html\n<!-- örnek -->\n```';
+    expect(stripHtmlComments(source)).toBe(source);
+    expect(renderPreview(source)).toContain('&lt;!--');
+  });
+
+  it('keeps comments inside inline code', () => {
+    const source = 'Kod: `<!-- örnek -->`';
+    expect(stripHtmlComments(source)).toBe(source);
+  });
+
+  it('hides the rest of an unterminated comment', () => {
+    expect(stripHtmlComments('görünür <!-- gerisi gizli')).toBe('görünür ');
+  });
+
+  it('leaves ordinary text untouched', () => {
+    const source = '# Başlık\n\nMetin & <işaret> ve `kod`';
+    expect(stripHtmlComments(source)).toBe(source);
   });
 });

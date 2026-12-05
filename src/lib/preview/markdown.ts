@@ -217,6 +217,138 @@ function parser(): MarkdownItInstance {
   return sharedParser;
 }
 
+/** Blockquote (`> `) ve liste işaretlerini soyar; çit/girinti tespiti için. */
+function stripContainerMarkers(line: string): string {
+  let rest = line;
+  for (;;) {
+    const quote = /^[ \t]*>[ \t]?/.exec(rest);
+    if (quote !== null) {
+      rest = rest.slice(quote[0].length);
+      continue;
+    }
+    const item = /^[ \t]*(?:[-*+]|\d{1,9}[.)])([ \t]+)/.exec(rest);
+    if (item !== null) {
+      // İşaretten sonraki boşlukların yalnızca biri tüketilir; kalanı içerik
+      // girintisidir ve girintili kod tespiti için korunmalıdır.
+      rest = rest.slice(item[0].length - item[1].length + 1);
+      continue;
+    }
+    return rest;
+  }
+}
+
+/** Tek satırdaki yorumları kaldırır; satır içi kodu olduğu gibi bırakır. */
+function stripLineComments(line: string, state: { inComment: boolean }): string {
+  let out = '';
+  let index = 0;
+  while (index < line.length) {
+    if (state.inComment) {
+      const close = line.indexOf('-->', index);
+      if (close === -1) return out;
+      state.inComment = false;
+      index = close + 3;
+      continue;
+    }
+
+    if (line.startsWith('<!--', index)) {
+      state.inComment = true;
+      index += 4;
+      continue;
+    }
+
+    // Satır içi kod: aynı uzunluktaki backtick dizisi aynı satırda kapanıyorsa
+    // span bütün olarak kopyalanır; içindeki `<!--` yorum sayılmaz.
+    if (line[index] === '`') {
+      let run = 1;
+      while (line[index + run] === '`') run += 1;
+      const closingRun = '`'.repeat(run);
+      const close = line.indexOf(closingRun, index + run);
+      if (close !== -1) {
+        const end = close + run;
+        out += line.slice(index, end);
+        index = end;
+        continue;
+      }
+    }
+
+    out += line[index];
+    index += 1;
+  }
+  return out;
+}
+
+/**
+ * Önizlemede görünmemesi gereken HTML yorumlarını kaldırır.
+ *
+ * `html: false` güvenlik için ham HTML'i yorumlar da dahil metne kaçırır; bu
+ * yüzden `<!-- ... -->` yorumları önizlemede düz yazı olarak görünüyordu.
+ * GitHub ve benzeri render'lar yorumları gizler; burada aynı davranış kurulur.
+ *
+ * **Satır yapısı korunur**: her kaynak satırı tam olarak bir çıktı satırı
+ * üretir. Böylece çok satırlı bir yorum silindiğinde sonraki blokların
+ * `data-source-line` numaraları kaymaz; önizleme↔editör eşlemesi (kaydırma
+ * senkronu, önizlemeye tıklayınca kaynağa gitme) doğru kalır.
+ *
+ * Korumalar:
+ * - çitli kod blokları (``` / ~~~), blockquote ve liste içinde dahil;
+ * - girintili kod blokları (4 boşluk/sekme);
+ * - satır içi kod (`` `...` ``) içindeki yorumlar.
+ */
+export function stripHtmlComments(source: string): string {
+  const lines = source.split('\n');
+  const output: string[] = [];
+  const state = { inComment: false };
+  let fence: { char: string; length: number } | null = null;
+
+  for (const line of lines) {
+    const body = stripContainerMarkers(line);
+    // Girintili kod hem kök düzeyde (ham satır) hem de blockquote/liste içinde
+    // (işaretler soyulduktan sonra) tanınır. Bu kontrol çit tespitinden ÖNCE
+    // gelir: `    - ```js` gibi bir kod satırı sahte çit açmamalı.
+    const indented =
+      /^(?: {4}|\t)/.test(line) || (body !== line && /^(?: {4}|\t)/.test(body));
+
+    // Açık çit: satırlar aynen kopyalanır, yalnızca kapanış çiti izlenir.
+    if (fence !== null) {
+      output.push(line);
+      const closing = indented ? null : /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(body);
+      if (closing !== null && closing[1][0] === fence.char && closing[1].length >= fence.length) {
+        fence = null;
+      }
+      continue;
+    }
+
+    // Önceki satırdan süren yorum: kalan kısım normal satır gibi işlenir.
+    if (state.inComment) {
+      const close = line.indexOf('-->');
+      if (close === -1) {
+        output.push('');
+        continue;
+      }
+      state.inComment = false;
+      output.push(stripLineComments(line.slice(close + 3), state));
+      continue;
+    }
+
+    const opening = indented ? null : /^ {0,3}(`{3,}|~{3,})/.exec(body);
+    if (opening !== null) {
+      fence = { char: opening[1][0], length: opening[1].length };
+      output.push(line);
+      continue;
+    }
+
+    // Girintili kod bloğu: içerik aynen korunur (yorumlar silinmez).
+    if (indented) {
+      output.push(line);
+      continue;
+    }
+
+    output.push(stripLineComments(line, state));
+  }
+
+  return output.join('\n');
+}
+
 /**
  * Markdown'u güvenli HTML'e çevirir (sanitize öncesi).
  *
@@ -226,7 +358,7 @@ function parser(): MarkdownItInstance {
  */
 export function renderMarkdown(source: string, documentPath = ''): string {
   const env: PreviewEnv = { documentPath };
-  return parser().render(source, env);
+  return parser().render(stripHtmlComments(source), env);
 }
 
 /** Şema/etkinlik filtreleriyle ikinci savunma katmanı. */
