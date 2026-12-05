@@ -121,44 +121,78 @@ export interface SaveResult {
  * `AppError` olarak reddedilir).
  */
 export interface CommandSignatures {
-  /** Yerel klasör seçici; kullanıcı iptal ederse `null`. */
+  /** Yerel klasör seçici; seçilen kök eklenir/etkinleştirilir, iptal `null`. */
   open_workspace: { args: Record<string, never>; result: WorkspaceInfo | null };
-  /** Kayıtlı mutlak yolu (oturum geri yükleme) dialog olmadan açar. */
+  /** Yerel klasör seçici; `open_workspace` ile aynı davranış. */
+  add_workspace_root: { args: Record<string, never>; result: WorkspaceInfo | null };
+  /** Kayıtlı mutlak yolu (oturum geri yükleme) dialog olmadan ekler/açar. */
   open_workspace_path: { args: { path: string }; result: WorkspaceInfo };
-  /** Oturumdaki çalışma kökü; açık klasör yoksa `null`. */
+  /** Etkin çalışma kökü; açık klasör yoksa `null`. */
   current_workspace: { args: Record<string, never>; result: WorkspaceInfo | null };
-  /** Kökü serbest bırakır; kapanan kökü döndürür. */
+  /** Sıralı kök listesi. */
+  list_workspace_roots: { args: Record<string, never>; result: WorkspaceInfo[] };
+  /** Tek kökü ve yalnızca onun izleyicisini kaldırır. */
+  remove_workspace_root: { args: { id: string }; result: WorkspaceInfo | null };
+  /** Tüm kökleri serbest bırakır; ilk kapanan kökü döndürür. */
   close_workspace: { args: Record<string, never>; result: WorkspaceInfo | null };
   /** `path` köke göreli; `''`/`undefined` kökü listeler. */
-  list_workspace_dir: { args: { path?: string | null }; result: EntryInfo[] };
+  list_workspace_dir: {
+    args: { path?: string | null; rootId?: string | null };
+    result: EntryInfo[];
+  };
   /** Meta veri zengin dizin listesi; klasörler önce, ada göre. */
-  fs_list_dir: { args: { path?: string | null }; result: EntryInfo[] };
+  fs_list_dir: { args: { path?: string | null; rootId?: string | null }; result: EntryInfo[] };
   /** Özyinelemeli çalışma alanı indeksi; gizli/ignore/symlink atlanır. */
-  fs_index: { args: { path?: string | null }; result: IndexResult };
+  fs_index: { args: { path?: string | null; rootId?: string | null }; result: IndexResult };
   /** Tek öğe için meta veri; kök dışına çıkan yollar reddedilir. */
-  fs_metadata: { args: { path: string }; result: FileMetadata };
+  fs_metadata: { args: { path: string; rootId?: string | null }; result: FileMetadata };
   /** Ad uzantısızsa `.md` eklenir; var olan öğe asla ezilmez. */
-  fs_create_file: { args: { parentRel?: string | null; name: string }; result: EntryInfo };
-  fs_create_folder: { args: { parentRel?: string | null; name: string }; result: EntryInfo };
-  fs_rename_entry: { args: { rel: string; newName: string }; result: EntryInfo };
+  fs_create_file: {
+    args: { parentRel?: string | null; name: string; rootId?: string | null };
+    result: EntryInfo;
+  };
+  fs_create_folder: {
+    args: { parentRel?: string | null; name: string; rootId?: string | null };
+    result: EntryInfo;
+  };
+  fs_rename_entry: {
+    args: { rel: string; newName: string; rootId?: string | null };
+    result: EntryInfo;
+  };
   /** Öğeyi adını koruyarak `targetDirRel` klasörüne taşır; var olan hedef ezilmez. */
-  fs_move: { args: { rel: string; targetDirRel?: string | null }; result: EntryInfo };
+  fs_move: {
+    args: { rel: string; targetDirRel?: string | null; rootId?: string | null };
+    result: EntryInfo;
+  };
   /** Öğeyi Geri Dönüşüm Kutusu'na taşır. */
-  fs_delete_entry: { args: { rel: string }; result: void };
+  fs_delete_entry: { args: { rel: string; rootId?: string | null }; result: void };
   /**
    * Pencere açılmadan önce oluşan, uygulamayı durdurmayan hatalar
    * (bozuk oturum dosyası gibi). Her çağrı kuyruğu boşaltır.
    */
   take_startup_warnings: { args: Record<string, never>; result: AppErrorPayload[] };
+  /**
+   * Kurulum kaydından ("Birlikte aç"), CLI argümanından veya ikinci örnekten
+   * gelen tek dosya yolunu bir kez döndürür; kuyruk boşsa `null`.
+   */
+  take_launch_file: { args: Record<string, never>; result: string | null };
   /** Atomik kaydetme; hata durumunda dosya değişmez. */
   fs_write_file_atomic: {
-    args: { path: string; contents: string; expectedHash?: string | null };
+    args: {
+      path: string;
+      contents: string;
+      expectedHash?: string | null;
+      rootId?: string | null;
+    };
     result: SaveResult;
   };
   /** Belgeyi UTF-8 metin olarak okur; ikili ve aşırı büyük dosyalar reddedilir. */
-  fs_read_file: { args: { path: string }; result: string };
+  fs_read_file: { args: { path: string; rootId?: string | null }; result: string };
   /** Belgeyi metin + içerik hash'i olarak okur (kaydetme çakışma kontrolü). */
-  fs_read_document: { args: { path: string }; result: DocumentText };
+  fs_read_document: {
+    args: { path: string; rootId?: string | null };
+    result: DocumentText;
+  };
   /**
    * İlk boya anını Rust tarafına bildirir. Rust, süreç başından bu yana geçen
    * `Instant` süresini loglar ve milisaniye olarak döndürür.

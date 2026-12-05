@@ -32,6 +32,10 @@
     {
       "identifier": "store:allow-save",
       "description": "Oturum kaydini diske yazma. Cagri yeri: src/lib/session/ipc.ts::saveSession (save)."
+    },
+    {
+      "identifier": "updater:default",
+      "description": "Imzali guncelleme denetimi, indirme ve kurulum. Cagri yeri: src/lib/app/updater.ts (check, downloadAndInstall). Uc nokta ve imza anahtari tauri.conf.json -> plugins.updater altinda sabittir; webview baska bir kaynak secmez."
     }
   ]
 }

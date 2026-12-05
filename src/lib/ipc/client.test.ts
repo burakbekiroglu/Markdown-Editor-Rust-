@@ -124,7 +124,13 @@ function sourceFiles(dir: string): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) found.push(...sourceFiles(path));
-    else if (entry.isFile() && /\.(?:ts|js|svelte)$/.test(entry.name)) found.push(path);
+    else if (
+      entry.isFile() &&
+      /\.(?:ts|js|svelte)$/.test(entry.name) &&
+      // Test dosyaları köprüyü mock'lamak için modülü doğrudan import eder.
+      !/\.(?:test|spec)\.[cm]?[jt]s$/.test(entry.name)
+    )
+      found.push(path);
   }
   return found;
 }

@@ -13,6 +13,7 @@
   import { saveDirtyTabs } from './lib/app/closeCoordinator';
   import { subscribeAppCloseRequested } from './lib/app/closeRequest';
   import Splitter from './lib/app/Splitter.svelte';
+  import ThemeToggle from './lib/app/ThemeToggle.svelte';
   import ViewModeToggle from './lib/app/ViewModeToggle.svelte';
   import { installShortcuts, commands } from './lib/app/shortcuts';
   import { startThemeSync } from './lib/app/theme';
@@ -37,10 +38,12 @@
   import FileTree from './lib/tree/FileTree.svelte';
   import TabBar from './lib/tree/TabBar.svelte';
   import { tabs } from './lib/tree/tabsStore.svelte';
+  import { roots, samePath } from './lib/tree/roots.svelte';
   import ToastHost from './lib/tree/ToastHost.svelte';
   import { closeWorkspace, currentWorkspace, describeFsError, openWorkspace, type WorkspaceInfo } from './lib/tree/ipc';
   import { toast } from './lib/tree/toast.svelte';
   import { reportStartupWarnings } from './lib/app/startupWarnings';
+  import { findUpdate, installUpdate } from './lib/app/updater';
   import { invokeCommand } from './lib/ipc/client';
   import { describeAppError } from './lib/ipc/errors';
   import type { FsChange } from './lib/watch/events';
@@ -58,6 +61,8 @@
   let closePrompt = $state(false);
   /** Kaydet-ve-kapat sürüyor; çift istekleri engeller. */
   let appClosing = $state(false);
+  /** Güncelleme denetimi/indirmesi sürüyor; çift tıklamayı engeller. */
+  let updateChecking = $state(false);
   let sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
   let EditorPane = $state<Component | null>(null);
   let editorPaneFailed = $state(false);
@@ -68,6 +73,11 @@
   let ConflictHost = $state<Component | null>(null);
   /** Oturum hidrasyonu bitti mi; bitene dek diske yazılmaz. */
   let hydrated = $state(false);
+  /**
+   * Soğuk başlatmada bir dosya açıldı mı? Açıldıysa oturum geri yükleme kökü
+   * ve sekme setini ezmemeli: kullanıcının niyeti dosyayı açmaktır.
+   */
+  let launchFileOpened = false;
 
   /**
    * Oturum yazıcısı: değişiklikler 500 ms debounce ile birleşir, dosya Rust
@@ -116,6 +126,9 @@
 
   onMount(() => {
     let cancelled = false;
+    // Kayıtlı çalışma kökleri ilk kareden önce okunur; liste yalnızca
+    // localStorage'dan gelir, ağ veya IPC yapılmaz.
+    roots.hydrate();
     // Pencere açılmadan önce oluşan hatalar (bozuk oturum dosyası gibi)
     // sessizce kaybolmaz: kuyruk bir kez okunur ve toast ile bildirilir.
     void reportStartupWarnings(
@@ -124,8 +137,24 @@
     );
     // Kayıtlı görünüm modu ve ayırıcı oranı ilk boyamadan hemen sonra okunur.
     viewMode.hydrate();
+    // Soğuk başlatma dosyası oturum geri yüklemesinden ÖNCE çekilir: aksi
+    // halde geri yükleme kökü/sekmeleri kayıtlı oturumla ezip açılan dosyayı
+    // görünmez kılar ("Open with" dosyayı açmıyor hatası).
+    const launchPull = invokeCommand('take_launch_file', {})
+      .then(async (path) => {
+        if (cancelled || typeof path !== 'string' || path.length === 0) return;
+        // Bayrak yalnızca dosya gerçekten açıldıysa işaretlenir; açılış
+        // başarısızsa oturum geri yüklemesi normal akışına devam eder.
+        launchFileOpened = await openExternalFile(path);
+      })
+      .catch(() => {
+        // Komut yoksa (eski kurulum) açılış yolu yok sayılır.
+      });
     const cancel = scheduleAfterFirstPaint(() => {
-      if (!cancelled) void restoreSession();
+      if (cancelled) return;
+      void launchPull.then(() => {
+        if (!cancelled) void restoreSession();
+      });
     });
     // Pencere kapanırken bekleyen oturum yazımı son kez gönderilir.
     const flushSession = (): void => {
@@ -133,6 +162,42 @@
     };
     window.addEventListener('pagehide', flushSession);
     const stopThemeSync = startThemeSync();
+    // Dış kaynaklı dosya açma: kurulum kaydı ("Birlikte aç"), CLI argümanı,
+    // ikinci örnek ve pencereye bırakma aynı `open-file` olayını kullanır.
+    // Soğuk açılışta yol `take_launch_file` kuyruğundan bir kez çekilir.
+    let stopOpenFile: (() => void) | null = null;
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<string>('open-file', ({ payload }) => {
+          if (typeof payload === 'string' && payload.length > 0) {
+            void openExternalFile(payload).then((opened) => {
+              if (opened) launchFileOpened = true;
+            });
+          }
+        }),
+      )
+      .then((unlisten) => {
+        if (cancelled) unlisten();
+        else stopOpenFile = unlisten;
+      })
+      .catch(() => {
+        // Tarayıcıda veya olay izni yoksa sessizce devam edilir.
+      });
+    // (Soğuk açılış dosyası yukarıdaki `launchPull` ile bir kez çekilir.)
+    // Sessiz güncelleme denetimi: yeni sürüm varsa kullanıcıya bildirilir,
+    // yoksa veya ağ yoksa hiçbir şey gösterilmez (açılışı yavaşlatmaz).
+    scheduleAfterFirstPaint(() => {
+      if (cancelled) return;
+      void findUpdate()
+        .then((update) => {
+          if (!cancelled && update !== null) {
+            toast.info(`Yeni sürüm ${update.version} hazır — durum çubuğundan güncelleyin.`);
+          }
+        })
+        .catch(() => {
+          // Çevrimdışı veya uç nokta yok: sessizce yok sayılır.
+        });
+    });
     // Merkezi kısayol katmanı ve Ctrl+P komutu tek yerde bağlanır.
     const disposeShortcuts = installShortcuts();
     const unregisterQuickOpen = commands.register('quick-open', () => {
@@ -158,6 +223,8 @@
       disposeShortcuts();
       stopCloseRequested?.();
       stopCloseRequested = null;
+      stopOpenFile?.();
+      stopOpenFile = null;
     };
   });
 
@@ -191,6 +258,14 @@
    */
   async function restoreSession(): Promise<void> {
     try {
+      // Açılış dosyası kullanıcının niyetidir: kayıtlı kök ve sekme seti onu
+      // ezmemeli. Yalnızca arayüz tercihleri (kenar çubuğu) uygulanır.
+      if (launchFileOpened) {
+        const raw = await loadSession();
+        const data = raw === null ? null : parseSession(raw);
+        if (data !== null) sidebarWidth = clampSidebarWidth(data.sidebarWidth);
+        return;
+      }
       const existing = await currentWorkspace();
       const raw = await loadSession();
       const data = raw === null ? null : parseSession(raw);
@@ -218,6 +293,7 @@
 
       if (targetRoot.length === 0) return;
       root = targetRoot;
+      roots.ensure(targetRoot);
       const plan = await planRestore(data, fileExists);
       // Diskte bulunmayan dosyalar geri yüklenmez; kullanıcı kaç sekmenin
       // atlandığını bilgi bildirimiyle görür (hata değil, sessiz kayıp yok).
@@ -386,6 +462,7 @@
       const info = await openWorkspace();
       if (info) {
         root = info.root;
+        roots.add(info.root);
         reportWatcherError(info);
       }
     } catch (error) {
@@ -400,6 +477,77 @@
    * FileTree `attachRoot('')` ile ağaç/indeks önbelleğini sıfırlar ve izleyici
    * abonelikleri söner.
    */
+  /** Kirli sekme varken kök değiştirmek veri kaybı olur; önce kaydetmelidir. */
+  function canSwitchRoot(): boolean {
+    if (!tabs.tabs.some((tab) => tab.dirty)) return true;
+    toast.info('Kök değiştirmeden önce değişiklikleri kaydedin.');
+    return false;
+  }
+
+  /** Kök geçişi sürüyor; eşzamanlı tıklamalar tek isteğe indirilir. */
+  let switching = $state(false);
+
+  /**
+   * Başka bir kayıtlı kökü etkinleştirir. Sekmeler köke göreli olduğu için
+   * geçişte sekme seti boşaltılır; Rust tarafındaki kök de değişir.
+   */
+  async function activateRoot(path: string): Promise<void> {
+    if (switching || samePath(root, path) || !canSwitchRoot()) return;
+    switching = true;
+    try {
+      const info = await openWorkspacePath(path);
+      tabs.restore([], null);
+      root = info.root;
+      roots.setActive(info.root);
+      reportWatcherError(info);
+    } catch (error) {
+      toast.error(describeFsError(error));
+    } finally {
+      switching = false;
+    }
+  }
+
+  /** Kökü listeden kaldırır; sıradaki kök varsa o etkinleşir. */
+  async function removeRoot(path: string): Promise<void> {
+    if (switching || !canSwitchRoot()) return;
+    switching = true;
+    try {
+      const remaining = roots.roots.filter((entry) => !samePath(entry.path, path));
+      if (!samePath(root, path)) {
+        roots.remove(path);
+        return;
+      }
+
+      const next = remaining[0]?.path ?? '';
+      if (next.length > 0) {
+        try {
+          const info = await openWorkspacePath(next);
+          // Sekmeler ancak yeni kök gerçekten açıldıktan sonra boşaltılır;
+          // geçiş başarısızsa eski kök ve sekmeleri korunur.
+          tabs.restore([], null);
+          root = info.root;
+          roots.remove(path);
+          reportWatcherError(info);
+        } catch (error) {
+          // Kaldırma iptal: eski kök Rust tarafında hâlâ açık, liste korunur.
+          toast.error(describeFsError(error));
+        }
+        return;
+      }
+
+      try {
+        await closeWorkspace();
+        tabs.restore([], null);
+        root = '';
+        roots.remove(path);
+      } catch (error) {
+        toast.error(describeFsError(error));
+      }
+    } finally {
+      switching = false;
+    }
+  }
+
   async function closeRoot(): Promise<void> {
     if (closing) return;
     closing = true;
@@ -413,8 +561,43 @@
     }
   }
 
-  function onFileOpen(_path: string): void {
-    // Sekme/editor entegrasyonu ayrı görevde bağlanır.
+  function onFileOpen(path: string): void {
+    if (path.length > 0) tabs.open(path);
+  }
+
+  /** Mutlak yolu kök ve göreli parçaya ayırır (Windows ayırıcıları dahil). */
+  function splitAbsolutePath(path: string): { dir: string; relative: string } {
+    const normalized = path.replace(/\\/g, '/');
+    const slash = normalized.lastIndexOf('/');
+    if (slash <= 0) return { dir: '', relative: normalized };
+    return { dir: normalized.slice(0, slash), relative: normalized.slice(slash + 1) };
+  }
+
+  /**
+   * Uygulama dışından gelen tek dosyayı açar: dosyanın klasörü kök yapılır,
+   * dosya sekme olarak açılır ve önizleme görünümüne geçilir.
+   *
+   * Kaynaklar: kurulumla kaydedilen "Birlikte aç", CLI argümanı, ikinci örnek
+   * ve pencereye bırakılan dosya. Klasör açmadan önizleme isteği böyle karşılanır.
+   */
+  async function openExternalFile(absolutePath: string): Promise<boolean> {
+    const { dir, relative } = splitAbsolutePath(absolutePath);
+    if (dir.length === 0 || relative.length === 0) return false;
+    try {
+      if (!sameRoot(root, dir)) {
+        const info = await openWorkspacePath(dir);
+        root = info.root;
+        roots.add(info.root);
+        reportWatcherError(info);
+      }
+      tabs.open(relative);
+      viewMode.setMode('preview');
+      return true;
+    } catch (error) {
+      toast.error(describeFsError(error));
+      // Açılış başarısız: çağıran, oturum geri yüklemesini engellememeli.
+      return false;
+    }
   }
 
   /**
@@ -486,12 +669,38 @@
       appClosing = false;
     }
   }
+  /**
+   * Kullanıcı isteğiyle güncelleme denetimi: imzalı paket varsa indirir ve
+   * kurar, ardından yeniden başlatma gerektiğini bildirir.
+   *
+   * `updateChecking` eşzamanlı tıklamaları yutar: indirme+kurulum uzun sürer ve
+   * iki paralel kurulum aynı dosyaya yazarak hata üretir.
+   */
+  async function checkUpdates(): Promise<void> {
+    if (updateChecking) return;
+    updateChecking = true;
+    try {
+      const update = await findUpdate();
+      if (update === null) {
+        toast.info('Uygulama güncel.');
+        return;
+      }
+      toast.info(`Yeni sürüm ${update.version} indiriliyor…`);
+      await installUpdate(update);
+      toast.info('Güncelleme kuruldu. Uygulamayı yeniden başlatın.');
+    } catch (error) {
+      toast.error(describeAppError(error));
+    } finally {
+      updateChecking = false;
+    }
+  }
 </script>
 
 <main class="app">
   <header class="titlebar">
     <h1>{title}</h1>
     <div class="workspace-actions">
+      <ThemeToggle />
       <button type="button" class="open-workspace" onclick={pickFolder} disabled={picking}>
         {picking ? 'Seçiliyor…' : 'Klasör aç'}
       </button>
@@ -505,6 +714,30 @@
 
   <div class="body">
     <aside class="sidebar" style:width="{sidebarWidth}px">
+      {#if roots.roots.length > 0}
+        <div class="root-list" role="group" aria-label="Çalışma kökleri">
+          {#each roots.roots as entry (entry.path)}
+            <div class="root-row" class:active={samePath(root, entry.path)}>
+              <button
+                type="button"
+                class="root-name"
+                title={entry.path}
+                onclick={() => activateRoot(entry.path)}
+              >
+                {entry.name}
+              </button>
+              <button
+                type="button"
+                class="root-remove"
+                aria-label="{entry.name} kökünü kaldır"
+                onclick={() => removeRoot(entry.path)}
+              >
+                ×
+              </button>
+            </div>
+          {/each}
+        </div>
+      {/if}
       <FileTree {root} onFileOpen={onFileOpen} />
     </aside>
 
@@ -546,6 +779,10 @@
     <span class="status-root" title={root.length > 0 ? root : undefined}>{rootLabel}</span>
     <span class="status-divider" aria-hidden="true">•</span>
     <span class="status-tab">{tabLabel}</span>
+    <span class="status-version" title="Uygulama sürümü">v{__APP_VERSION__}</span>
+    <button type="button" class="status-update" onclick={checkUpdates} disabled={updateChecking}>
+      {updateChecking ? 'Denetleniyor…' : 'Güncellemeleri denetle'}
+    </button>
   </footer>
 </main>
 
@@ -648,11 +885,77 @@
   }
 
   .sidebar {
+    display: flex;
+    flex-direction: column;
     flex: 0 0 auto;
     min-width: 0;
     border-right: 1px solid var(--border);
     background: var(--bg-elevated);
     overflow: hidden;
+  }
+
+  /* Kayıtlı çalışma kökleri: ağacın üstünde kompakt bir liste. */
+  .root-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 0.25rem 0.35rem;
+    border-bottom: 1px solid var(--border);
+    flex: 0 0 auto;
+    max-height: 40%;
+    overflow-y: auto;
+  }
+
+  .root-row {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+    border-radius: 4px;
+  }
+
+  .root-row:hover {
+    background: var(--bg-elevated);
+  }
+
+  .root-row.active {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  .root-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    padding: 0.2rem 0.35rem;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+
+  .root-name:focus-visible,
+  .root-remove:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .root-remove {
+    flex: 0 0 auto;
+    padding: 0 0.35rem;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+
+  .root-remove:hover {
+    color: var(--text);
   }
 
   .workspace {
@@ -773,5 +1076,37 @@
   .status-divider {
     flex: 0 0 auto;
     opacity: 0.6;
+  }
+  .status-version {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .status-update {
+    flex: 0 0 auto;
+    padding: 0 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.72rem;
+    line-height: 1.6;
+    cursor: pointer;
+  }
+
+  .status-update:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  .status-update:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .status-update:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 </style>

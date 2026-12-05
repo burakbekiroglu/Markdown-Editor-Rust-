@@ -2,7 +2,7 @@ import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
 import { installGlobalErrorHandlers } from "./lib/app/globalErrors";
-import { applySystemTheme } from "./lib/app/theme";
+import { applyInitialTheme } from "./lib/app/theme";
 import { describeAppError } from "./lib/ipc/errors";
 import { reportFirstPaint } from "./lib/perf/firstPaint";
 import { toast } from "./lib/tree/toast.svelte";
@@ -23,9 +23,10 @@ if (!target) {
   throw new Error("Uygulama koku (#app) bulunamadi.");
 }
 
-// Tema montajdan önce uygulanır: koyu varsayılanla boyanıp açığa dönmez.
-// Dinleyiciler (medya sorgusu + pencere teması olayı) `App` içinde kurulur.
-applySystemTheme();
+// Tema montajdan önce uygulanır: kayıtlı tercih (sistem/açık/koyu) ilk karede
+// geçerli olur, koyu varsayılanla boyanıp açığa dönmez. Dinleyiciler (medya
+// sorgusu + pencere teması olayı) `App` içinde kurulur.
+applyInitialTheme();
 
 const app = mount(App, { target });
 

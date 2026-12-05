@@ -14,7 +14,8 @@ blob-report/
 .temp_files/
 
 .wrongstack/
-!/.wrongstack/
 /.wrongstack/*
-!/.wrongstack/project.json
 .playwright-artifacts-*/
+acp-sessions/
+!/.wrongstack/
+!/.wrongstack/project.json

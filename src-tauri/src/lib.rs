@@ -1,6 +1,7 @@
 pub mod error;
 pub mod fs;
 pub mod fs_ops;
+pub mod launch;
 pub mod paths;
 pub mod perf;
 #[cfg(windows)]
@@ -27,16 +28,28 @@ pub const CLOSE_REQUESTED_EVENT: &str = "app:close-requested";
 /// Every close request for the main window is intercepted: the frontend is the
 /// only place that knows whether a tab has unsaved changes.
 fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
-    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-        if window.label() != security::MAIN_WINDOW_LABEL {
-            return;
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            if window.label() != security::MAIN_WINDOW_LABEL {
+                return;
+            }
+            api.prevent_close();
+            // A dropped emit would leave the window open with no way to close it:
+            // the webview never learns that the user asked to quit.
+            if let Err(error) = window.emit(CLOSE_REQUESTED_EVENT, ()) {
+                eprintln!("[error] kapatma isteği webview'e iletilemedi: {error}");
+            }
         }
-        api.prevent_close();
-        // A dropped emit would leave the window open with no way to close it:
-        // the webview never learns that the user asked to quit.
-        if let Err(error) = window.emit(CLOSE_REQUESTED_EVENT, ()) {
-            eprintln!("[error] kapatma isteği webview'e iletilemedi: {error}");
+        // A file dropped onto the window opens in the existing tab set.
+        tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+            if window.label() != security::MAIN_WINDOW_LABEL {
+                return;
+            }
+            if let Some(path) = launch::dropped_markdown_file(paths) {
+                launch::announce_open_file(window.app_handle(), &path);
+            }
         }
+        _ => {}
     }
 }
 
@@ -211,7 +224,10 @@ pub fn run() {
     let result = tauri::Builder::default()
         // Must be the first plugin: a second instance hands its argv to the
         // first one and exits before any other plugin runs.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A file opened by the second process is forwarded before focus so
+            // the existing window is already the target when it opens.
+            launch::forward_launch_file(app, &args);
             focus_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -219,11 +235,17 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Editor session: versioned JSON in app-data (`session.json`).
         .plugin(tauri_plugin_store::Builder::default().build())
+        // Signed updates from GitHub Releases; the public key lives in
+        // `tauri.conf.json` under `plugins.updater`.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Preview images: workspace-relative, image-only, confinement-checked.
         .register_uri_scheme_protocol(preview::SCHEME, preview::handle)
         .manage(workspace::WorkspaceState::new())
         .manage(watcher::WatcherState::new())
         .manage(watcher::SelfWriteRegistry::new())
+        // A `.md` file named on the command line waits here until the webview
+        // asks for it through `take_launch_file`.
+        .manage(launch::LaunchState::new())
         // Startup failures that do not stop the app (a corrupt session store)
         // are queued here and pulled by the webview once it is ready.
         .manage(startup::StartupWarnings::new())
@@ -250,6 +272,7 @@ pub fn run() {
             workspace_commands::list_workspace_dir,
             startup::take_startup_warnings,
             perf::report_first_paint,
+            launch::take_launch_file,
             app_close_window,
         ]))
         // Close requests are intercepted so unsaved tabs can be saved first.
@@ -281,6 +304,11 @@ pub fn run() {
                 }
             }
             create_main_window(app)?;
+            // A file named on the command line (e.g. "Open with") is stored for the
+            // webview, which pulls it once after first paint.
+            if let Some(path) = launch::cold_start_file() {
+              app.state::<launch::LaunchState>().store(path);
+            }
             Ok(())
         })
         .run(tauri::generate_context!());

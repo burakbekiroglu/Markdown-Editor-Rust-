@@ -45,6 +45,7 @@ describe('capability/izin dosyası', () => {
       'store:allow-load',
       'store:allow-save',
       'store:allow-set',
+      'updater:default',
     ]);
   });
 

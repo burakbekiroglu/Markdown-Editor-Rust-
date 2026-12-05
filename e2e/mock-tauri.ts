@@ -18,6 +18,11 @@ export interface MockTauriFixture {
   root: string;
   /** Göreli yol (`/` ayırıcısı) → dosya içeriği. */
   files: Record<string, string>;
+  /**
+   * Soğuk başlatmada `take_launch_file` bu mutlak yolu **bir kez** döndürür
+   * (kurulum kaydı / CLI argümanı senaryosu).
+   */
+  launchFile?: string;
 }
 
 export interface MockWrite {
@@ -268,6 +273,16 @@ export function installMockTauri(fixture: MockTauriFixture): void {
       // Açılış uyarıları: sahte köprüde kuyruk her zaman boştur.
       case 'take_startup_warnings':
         return [];
+      // Kurulum kaydından/CLI'dan gelen dosya: fixture verirse bir kez döner.
+      case 'take_launch_file': {
+        const path = fixture.launchFile ?? null;
+        // Gerçek Rust komutu kuyruğu boşaltır; mock da aynı sözleşmeyi izler.
+        fixture.launchFile = undefined;
+        return path;
+      }
+      // Güncelleme denetimi: sahte köprüde her zaman "güncelleme yok".
+      case 'plugin:updater|check':
+        return null;
       // `tauri-plugin-store`: oturum `session.json` deposu. Kayıtlar bellekte
       // tutulur; `save` çağrısı diske yazımı temsil eder.
       case 'plugin:store|load': {

@@ -87,9 +87,18 @@ describe('çevrimdışı çalışma', () => {
 
   const config = readJson<TauriConfig>('src-tauri', 'tauri.conf.json');
 
-  it('güncelleyici yapılandırması içermez', () => {
-    expect(config.plugins?.updater).toBeUndefined();
-    expect(config.bundle?.createUpdaterArtifacts).not.toBe(true);
+  it('güncelleyici yapılandırması imzalı ve tek uç noktalıdır', () => {
+    // Otomatik güncelleme ürün gereğidir; imza anahtarı zorunlu, uç nokta tektir.
+    const updater = config.plugins?.updater as
+      | { pubkey?: unknown; endpoints?: unknown }
+      | undefined;
+    expect(updater).toBeDefined();
+    expect(typeof updater?.pubkey).toBe('string');
+    expect((updater?.pubkey as string).length).toBeGreaterThan(100);
+    expect(Array.isArray(updater?.endpoints)).toBe(true);
+    expect((updater?.endpoints as unknown[]).length).toBe(1);
+    expect(String((updater?.endpoints as unknown[])[0])).toMatch(/^https:\/\//);
+    expect(config.bundle?.createUpdaterArtifacts).toBe(true);
   });
 
   it('CSP yalnızca yerel kaynaklara bağlanmaya ve görsel yüklemeye izin verir', () => {
@@ -125,7 +134,6 @@ describe('çevrimdışı çalışma', () => {
     }>('package.json');
 
     const cargoForbidden = [
-      'tauri-plugin-updater',
       'tauri-plugin-http',
       'reqwest',
       'hyper',
@@ -140,7 +148,6 @@ describe('çevrimdışı çalışma', () => {
     }
 
     const npmForbidden = [
-      '@tauri-apps/plugin-updater',
       '@tauri-apps/plugin-http',
       '@sentry/',
       'posthog',

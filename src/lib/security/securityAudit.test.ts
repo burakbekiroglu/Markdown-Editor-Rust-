@@ -291,6 +291,9 @@ describe('yetki (capability) listesi', () => {
       'store:allow-load',
       'store:allow-save',
       'store:allow-set',
+      // İmzalı otomatik güncelleme ürün gereğidir; uç nokta ve anahtar
+      // tauri.conf.json içinde sabittir (bkz. src/lib/offline.test.ts).
+      'updater:default',
     ]);
   });
 
@@ -389,9 +392,9 @@ describe('pencere sertleştirmesi (webview kurulumu)', () => {
  * test kırmızıya döner, böylece sapma sessizce yapılandırmaya sızmaz.
  */
 describe('AC2: izin kümesi birebir', () => {
-  it('izin aileleri tam olarak core + opener + store kümesidir', () => {
+  it('izin aileleri tam olarak core + opener + store + updater kümesidir', () => {
     const families = [...new Set(permissionIds.map((id) => id.split(':')[0]))].sort();
-    expect(families).toEqual(['core', 'opener', 'store']);
+    expect(families).toEqual(['core', 'opener', 'store', 'updater']);
   });
 
   it('dialog izni yoktur (klasör seçimi Rust tarafında yapılır)', () => {

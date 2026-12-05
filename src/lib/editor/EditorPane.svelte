@@ -41,6 +41,8 @@
   } from './scrollSync';
   import { editorState, takeHydratedView } from '../session/editorState.svelte';
   import MissingFileBanner from './MissingFileBanner.svelte';
+  import MarkdownToolbar from './MarkdownToolbar.svelte';
+  import { computeToolbarEdit, type ToolbarCommandId } from './toolbarCommands';
   import { SOURCE_LINE_ATTR } from '../preview/sourceLine';
 
   let host = $state<HTMLDivElement | null>(null);
@@ -547,6 +549,18 @@
     session?.destroy();
     session = null;
   });
+
+  /**
+   * Araç çubuğu komutu etkin görünüme uygulanır. Komutlar saf `EditorState`
+   * üzerinde hesaplanır; görünüm yoksa (sekme yok) sessizce yok sayılır.
+   */
+  function runToolbarCommand(id: ToolbarCommandId): void {
+    const view = session?.view;
+    if (!view) return;
+    const edit = computeToolbarEdit(view.state, id);
+    view.dispatch({ changes: edit.changes, selection: edit.selection });
+    view.focus();
+  }
 </script>
 
 <div
@@ -566,6 +580,7 @@
         onClose={() => tabs.close(activeTab.id)}
       />
     {/if}
+    <MarkdownToolbar onCommand={runToolbarCommand} />
     <div class="editor-pane" bind:this={host} data-tab={activeTabId ?? ''}></div>
   </div>
   {#if mode === 'split'}

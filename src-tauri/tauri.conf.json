@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Markdown Editor",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "identifier": "com.mdeditor.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -23,10 +23,23 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "name": "Markdown",
+        "description": "Markdown document",
+        "mimeType": "text/markdown",
+        "role": "Editor"
+      }
+    ],
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installerHooks": "installer-hooks.nsh"
       }
     },
     "icon": [
@@ -36,5 +49,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkzNTU3Rjc4N0IzMTBGN0QKUldSOUR6RjdlSDlWay9Bc0VqV09YbDZEbTFqTGZQSDFmVWJuVGVOdnB2NWI5L0JDd3I0SzV6ZzcK",
+      "endpoints": [
+        "https://github.com/burakbekiroglu/Markdown-Editor-Rust-/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
