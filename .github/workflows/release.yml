@@ -10,7 +10,27 @@ permissions:
   contents: read
 
 jobs:
+  # İmza anahtarı tanımlı değilse paket üretilemez (updater imzası zorunlu).
+  # Bu iş, release işini kırmızı düşürmek yerine atlanabilir hale getirir.
+  guard:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning title=Release skipped::TAURI_SIGNING_PRIVATE_KEY repository secret is not set."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: guard
+    if: needs.guard.outputs.enabled == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
